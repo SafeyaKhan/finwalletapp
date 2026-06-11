@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "801650609724",
+    "project_id": "finwallet-36ac7",
+    "storage_bucket": "finwallet-36ac7.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:801650609724:android:e8a277f136904c5dae7d39",
+        "android_client_info": {
+          "package_name": "com.finwalletapp"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBbHOtqNbdsOp54tWMfrUMUfdAQIcosYaY"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
