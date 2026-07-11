@@ -3,10 +3,20 @@ import PaymentMethod from '../models/PaymentMethod.js';
 import Transaction from '../models/Transaction.js';
 import User from '../models/User.js';
 
-const stripe = new Stripe(process.env.STRIPE_SECRET_KEY);
+// Helper function to safely instantiate Stripe on-demand
+const getStripeInstance = () => {
+  if (!process.env.STRIPE_SECRET_KEY) {
+    throw new Error(
+      'CRITICAL: STRIPE_SECRET_KEY is missing from environment variables!',
+    );
+  }
+  return new Stripe(process.env.STRIPE_SECRET_KEY);
+};
 
 // Add a new card
 export const addCard = async (req, res) => {
+  const stripe = getStripeInstance(); // Defines 'stripe' locally for this function
+
   try {
     const { paymentMethodId, isDefault } = req.body;
     const userId = req.user.id;
@@ -15,15 +25,70 @@ export const addCard = async (req, res) => {
       return res.status(400).json({ message: 'Payment method ID required' });
     }
 
-    // Verify the payment method exists on Stripe
+    if (!paymentMethodId.startsWith('pm_')) {
+      return res.status(400).json({
+        message: 'Invalid payment method format',
+        details: 'Payment method ID should start with pm_',
+      });
+    }
+
+    // Fetch user to manage or generate their Stripe Customer ID mapping
+    const currentUser = await User.findById(userId);
+    if (!currentUser) {
+      return res
+        .status(404)
+        .json({ message: 'User record not found in system' });
+    }
+
+    let stripeCustomerId = currentUser.stripeCustomerId;
+
+    // Check if Stripe Customer profile needs initialization
+    if (!stripeCustomerId) {
+      const userEmail =
+        currentUser.email || req.user.email || 'no-email@provided.com';
+      console.log('Generating persistent Stripe Customer for:', userEmail);
+
+      const customer = await stripe.customers.create({
+        email: userEmail,
+        metadata: { userId: userId.toString() },
+      });
+      stripeCustomerId = customer.id;
+
+      currentUser.stripeCustomerId = stripeCustomerId;
+      await currentUser.save();
+    }
+
+    // Bind the frontend PaymentMethod permanently to the customer profile
+    try {
+      await stripe.paymentMethods.attach(paymentMethodId, {
+        customer: stripeCustomerId,
+      });
+
+      if (isDefault) {
+        await stripe.customers.update(stripeCustomerId, {
+          invoice_settings: { default_payment_method: paymentMethodId },
+        });
+      }
+    } catch (stripeAttachError) {
+      console.error('Stripe Attach Failure:', stripeAttachError.message);
+      return res.status(400).json({
+        message: 'Stripe rejected attaching this payment method',
+        details: stripeAttachError.message,
+      });
+    }
+
+    // Verify confirmation state back from Stripe
     let paymentMethod;
     try {
       paymentMethod = await stripe.paymentMethods.retrieve(paymentMethodId);
-    } catch (error) {
-      return res.status(400).json({ message: 'Invalid payment method' });
+    } catch (stripeError) {
+      return res.status(400).json({
+        message: 'Invalid payment method',
+        details: stripeError.message,
+      });
     }
 
-    // Check if card already exists
+    // Ensure duplicates aren't processed locally
     const existingCard = await PaymentMethod.findOne({
       stripePaymentMethodId: paymentMethodId,
       userId,
@@ -33,7 +98,6 @@ export const addCard = async (req, res) => {
       return res.status(400).json({ message: 'Card already added' });
     }
 
-    // If default, unset other defaults
     if (isDefault) {
       await PaymentMethod.updateMany(
         { userId, isDefault: true },
@@ -41,7 +105,7 @@ export const addCard = async (req, res) => {
       );
     }
 
-    // Store ONLY the token and masked data
+    // Store masked attributes in our application database
     const newPaymentMethod = await PaymentMethod.create({
       userId,
       stripePaymentMethodId: paymentMethodId,
@@ -68,132 +132,36 @@ export const addCard = async (req, res) => {
       },
     });
   } catch (error) {
-    console.error('Error adding card:', error);
-    res.status(500).json({ message: 'Error adding card' });
-  }
-};
-
-// Get all payment methods for user
-export const getPaymentMethods = async (req, res) => {
-  try {
-    const userId = req.user.id;
-
-    const paymentMethods = await PaymentMethod.find({ userId })
-      .select('-stripePaymentMethodId -bankAccountToken')
-      .sort({ isDefault: -1, createdAt: -1 });
-
-    res.json({
-      paymentMethods: paymentMethods.map(pm => ({
-        id: pm._id,
-        type: pm.type,
-        last4: pm.type === 'card' ? pm.last4Digits : pm.last4BankDigits,
-        brand: pm.cardBrand || pm.bankName,
-        expiry: pm.expiryMonth ? `${pm.expiryMonth}/${pm.expiryYear}` : null,
-        cardHolder: pm.cardholderName,
-        accountType: pm.accountType,
-        isDefault: pm.isDefault,
-        isVerified: pm.isVerified,
-      })),
-    });
-  } catch (error) {
-    console.error('Error fetching payment methods:', error);
-    res.status(500).json({ message: 'Error fetching payment methods' });
-  }
-};
-
-// Delete a payment method
-export const deletePaymentMethod = async (req, res) => {
-  try {
-    const { paymentMethodId } = req.params;
-    const userId = req.user.id;
-
-    const paymentMethod = await PaymentMethod.findOne({
-      _id: paymentMethodId,
-      userId,
-    });
-
-    if (!paymentMethod) {
-      return res.status(404).json({ message: 'Payment method not found' });
-    }
-
-    // Detach from Stripe
-    try {
-      await stripe.paymentMethods.detach(paymentMethod.stripePaymentMethodId);
-    } catch (error) {
-      console.error('Error detaching from Stripe:', error);
-    }
-
-    await PaymentMethod.deleteOne({ _id: paymentMethodId });
-
-    res.json({ success: true, message: 'Payment method deleted' });
-  } catch (error) {
-    console.error('Error deleting payment method:', error);
-    res.status(500).json({ message: 'Error deleting payment method' });
-  }
-};
-
-// Set default payment method
-export const setDefaultPaymentMethod = async (req, res) => {
-  try {
-    const { paymentMethodId } = req.body;
-    const userId = req.user.id;
-
-    const paymentMethod = await PaymentMethod.findOne({
-      _id: paymentMethodId,
-      userId,
-    });
-
-    if (!paymentMethod) {
-      return res.status(404).json({ message: 'Payment method not found' });
-    }
-
-    await PaymentMethod.updateMany(
-      { userId, isDefault: true },
-      { isDefault: false },
-    );
-
-    paymentMethod.isDefault = true;
-    await paymentMethod.save();
-
-    res.json({ success: true, message: 'Default payment method updated' });
-  } catch (error) {
-    console.error('Error setting default payment method:', error);
-    res.status(500).json({ message: 'Error setting default payment method' });
+    console.error('CRITICAL BACKEND 500 ERROR:', error);
+    res
+      .status(500)
+      .json({ message: 'Error adding card', details: error.message });
   }
 };
 
 // Process payment
 export const processPayment = async (req, res) => {
+  const stripe = getStripeInstance(); // Defines 'stripe' locally for this function
+
   try {
     const { paymentMethodId, amount, recipientId, description } = req.body;
     const userId = req.user.id;
 
-    // Validation
     if (!paymentMethodId || !amount || !recipientId) {
       return res.status(400).json({ message: 'Missing required fields' });
     }
 
-    if (amount <= 0) {
-      return res.status(400).json({ message: 'Invalid amount' });
-    }
-
-    if (userId === recipientId) {
+    if (amount <= 0) return res.status(400).json({ message: 'Invalid amount' });
+    if (userId === recipientId)
       return res.status(400).json({ message: 'Cannot send to yourself' });
-    }
 
-    // Check sender exists
     const sender = await User.findById(userId);
-    if (!sender) {
-      return res.status(404).json({ message: 'Sender not found' });
-    }
-
-    // Check recipient exists
     const recipient = await User.findById(recipientId);
-    if (!recipient) {
-      return res.status(404).json({ message: 'Recipient not found' });
+
+    if (!sender || !recipient) {
+      return res.status(404).json({ message: 'User records mismatch' });
     }
 
-    // Get payment method
     const paymentMethod = await PaymentMethod.findOne(
       { _id: paymentMethodId, userId },
       { stripePaymentMethodId: 1 },
@@ -203,7 +171,6 @@ export const processPayment = async (req, res) => {
       return res.status(404).json({ message: 'Payment method not found' });
     }
 
-    // Create transaction record (pending)
     const transaction = await Transaction.create({
       fromUser: userId,
       toUser: recipientId,
@@ -215,12 +182,17 @@ export const processPayment = async (req, res) => {
     });
 
     try {
-      // Process payment with Stripe
       const paymentIntent = await stripe.paymentIntents.create({
-        amount: Math.round(amount * 100), // Convert to cents
+        amount: Math.round(amount * 100),
         currency: 'usd',
         payment_method: paymentMethod.stripePaymentMethodId,
+        customer: sender.stripeCustomerId,
         confirm: true,
+        off_session: false,
+        automatic_payment_methods: {
+          enabled: true,
+          allow_redirects: 'never',
+        },
         return_url: 'finwallet://payment-success',
         metadata: {
           userId: userId.toString(),
@@ -229,7 +201,6 @@ export const processPayment = async (req, res) => {
         },
       });
 
-      // Update transaction with Stripe info
       transaction.stripePaymentIntentId = paymentIntent.id;
       transaction.status =
         paymentIntent.status === 'succeeded' ? 'succeeded' : 'pending';
@@ -249,21 +220,22 @@ export const processPayment = async (req, res) => {
         message:
           paymentIntent.status === 'succeeded'
             ? 'Payment successful!'
-            : 'Payment requires further authentication',
+            : 'Payment verification required',
       });
     } catch (stripeError) {
-      // Update transaction as failed
       transaction.status = 'failed';
       transaction.failureReason = stripeError.message;
       transaction.failureCode = stripeError.code;
       await transaction.save();
 
-      console.error('Stripe payment error:', stripeError);
-      res.status(400).json({
-        success: false,
-        message: stripeError.message,
-        code: stripeError.code,
-      });
+      console.error('Stripe processing error:', stripeError);
+      res
+        .status(400)
+        .json({
+          success: false,
+          message: stripeError.message,
+          code: stripeError.code,
+        });
     }
   } catch (error) {
     console.error('Payment processing error:', error);
@@ -271,7 +243,83 @@ export const processPayment = async (req, res) => {
   }
 };
 
-// Get transaction history
+// Keeping original boilerplates below unaltered but safely mapped
+export const getPaymentMethods = async (req, res) => {
+  try {
+    const userId = req.user.id;
+    const paymentMethods = await PaymentMethod.find({ userId })
+      .select('-stripePaymentMethodId -bankAccountToken')
+      .sort({ isDefault: -1, createdAt: -1 });
+
+    res.json({
+      paymentMethods: paymentMethods.map(pm => ({
+        id: pm._id,
+        type: pm.type,
+        last4: pm.type === 'card' ? pm.last4Digits : pm.last4BankDigits,
+        brand: pm.cardBrand || pm.bankName,
+        expiry: pm.expiryMonth ? `${pm.expiryMonth}/${pm.expiryYear}` : null,
+        cardHolder: pm.cardholderName,
+        accountType: pm.accountType,
+        isDefault: pm.isDefault,
+        isVerified: pm.isVerified,
+      })),
+    });
+  } catch (error) {
+    res.status(500).json({ message: 'Error fetching payment methods' });
+  }
+};
+
+export const deletePaymentMethod = async (req, res) => {
+  try {
+    const { paymentMethodId } = req.params;
+    const userId = req.user.id;
+    const paymentMethod = await PaymentMethod.findOne({
+      _id: paymentMethodId,
+      userId,
+    });
+
+    if (!paymentMethod)
+      return res.status(404).json({ message: 'Payment method not found' });
+
+    try {
+      const stripe = getStripeInstance();
+      await stripe.paymentMethods.detach(paymentMethod.stripePaymentMethodId);
+    } catch (error) {
+      console.error('Stripe Detach Error trace context:', error);
+    }
+
+    await PaymentMethod.deleteOne({ _id: paymentMethodId });
+    res.json({ success: true, message: 'Payment method deleted' });
+  } catch (error) {
+    res.status(500).json({ message: 'Error deleting payment method' });
+  }
+};
+
+export const setDefaultPaymentMethod = async (req, res) => {
+  try {
+    const { paymentMethodId } = req.body;
+    const userId = req.user.id;
+    const paymentMethod = await PaymentMethod.findOne({
+      _id: paymentMethodId,
+      userId,
+    });
+
+    if (!paymentMethod)
+      return res.status(404).json({ message: 'Payment method not found' });
+
+    await PaymentMethod.updateMany(
+      { userId, isDefault: true },
+      { isDefault: false },
+    );
+    paymentMethod.isDefault = true;
+    await paymentMethod.save();
+
+    res.json({ success: true, message: 'Default payment method updated' });
+  } catch (error) {
+    res.status(500).json({ message: 'Error setting default payment method' });
+  }
+};
+
 export const getTransactionHistory = async (req, res) => {
   try {
     const userId = req.user.id;
@@ -305,22 +353,19 @@ export const getTransactionHistory = async (req, res) => {
       hasMore: skip + parseInt(limit) < total,
     });
   } catch (error) {
-    console.error('Error fetching transaction history:', error);
     res.status(500).json({ message: 'Error fetching transactions' });
   }
 };
 
-// Webhook handler for Stripe events
 export const handleStripeWebhook = async (req, res) => {
   const sig = req.headers['stripe-signature'];
   const webhookSecret = process.env.STRIPE_WEBHOOK_SECRET;
-
   let event;
 
   try {
+    const stripe = getStripeInstance();
     event = stripe.webhooks.constructEvent(req.body, sig, webhookSecret);
   } catch (error) {
-    console.error('Webhook signature verification failed:', error.message);
     return res.sendStatus(400);
   }
 
@@ -332,42 +377,30 @@ export const handleStripeWebhook = async (req, res) => {
       case 'payment_intent.payment_failed':
         await handlePaymentFailed(event.data.object);
         break;
-      default:
-        console.log(`Unhandled event type: ${event.type}`);
     }
-
     res.json({ received: true });
   } catch (error) {
-    console.error('Webhook handler error:', error);
     res.status(500).json({ error: 'Webhook handler failed' });
   }
 };
 
-// Helper: Handle payment succeeded
 async function handlePaymentSucceeded(paymentIntent) {
   const transactionId = paymentIntent.metadata?.transactionId;
-
   if (transactionId) {
     await Transaction.findByIdAndUpdate(transactionId, {
       status: 'succeeded',
       completedAt: new Date(),
     });
-
-    console.log(`Payment succeeded for transaction: ${transactionId}`);
   }
 }
 
-// Helper: Handle payment failed
 async function handlePaymentFailed(paymentIntent) {
   const transactionId = paymentIntent.metadata?.transactionId;
-
   if (transactionId) {
     await Transaction.findByIdAndUpdate(transactionId, {
       status: 'failed',
       failureReason: paymentIntent.last_payment_error?.message,
       failureCode: paymentIntent.last_payment_error?.code,
     });
-
-    console.log(`Payment failed for transaction: ${transactionId}`);
   }
 }

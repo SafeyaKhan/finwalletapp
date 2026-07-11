@@ -1,11 +1,32 @@
+import dotenv from 'dotenv';
+import path from 'path';
+import { fileURLToPath } from 'url';
+
+// 1. Recreate __dirname for ES Modules syntax
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+// 2. Explicitly load the .env file using an absolute system path
+dotenv.config({ path: path.resolve(__dirname, './.env') });
+
+// 3. Core startup verification log
+console.log('--------------------------------------------------');
+console.log('SERVER INITIALIZATION PROFILE:');
+console.log(
+  'Stripe Secret Key Status:',
+  process.env.STRIPE_SECRET_KEY ? '✅ LOADED' : '❌ NOT FOUND (UNDEFINED)',
+);
+console.log(
+  'Mongo URI Status:',
+  process.env.MONGO_URI ? '✅ LOADED' : '❌ NOT FOUND (UNDEFINED)',
+);
+console.log('--------------------------------------------------');
+
 import express from 'express';
 import mongoose from 'mongoose';
-import dotenv from 'dotenv';
 import cors from 'cors';
 import authRoutes from './routes/authRoutes.js';
-import paymentRoutes from './routes/paymentRoutes.js';
-
-dotenv.config();
+import paymentRouter from './routes/paymentRoutes.js';
 
 const app = express();
 
@@ -17,30 +38,33 @@ app.use(
   }),
 );
 
-// Stripe webhook (raw body needed)
+// Stripe webhook (CRITICAL: Must sit BEFORE express.json() middleware)
 app.use('/api/payment/webhook', express.raw({ type: 'application/json' }));
 
-// Parse JSON for other routes
+// Parse JSON payload structures for all other standard application API routes
 app.use(express.json());
 
 // Routes
 app.use('/api/auth', authRoutes);
-app.use('/api/payment', paymentRoutes);
+app.use('/api/payment', paymentRouter);
 
 // Health check
 app.get('/health', (req, res) => {
   res.json({ status: 'OK', timestamp: new Date() });
 });
 
+// Database Connection Lifecycle management
 mongoose
   .connect(process.env.MONGO_URI, {
     connectTimeoutMS: 10000,
     serverSelectionTimeoutMS: 10000,
   })
-  .then(() => console.log('MongoDB connected'))
+  .then(() => console.log('MongoDB connected successfully.'))
   .catch(err => {
-    console.error('MongoDB connection error:', err.message);
+    console.error('MongoDB connection error details:', err.message);
     process.exit(1);
   });
 
-app.listen(5000, () => console.log('Server running on port 5000'));
+app.listen(5000, () =>
+  console.log('Server actively running on network port 5000'),
+);

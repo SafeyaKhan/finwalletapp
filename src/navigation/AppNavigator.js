@@ -8,9 +8,8 @@ import HomeScreen from '../screens/HomeScreen';
 const Stack = createNativeStackNavigator();
 
 export default function AppNavigator() {
-  const { userToken, loading } = useContext(AuthContext);
-  if (loading) return null; // or splash screen
-
+  const { userToken, loading, user } = useContext(AuthContext);
+  if (loading) return null;
   return (
     <Stack.Navigator screenOptions={{ headerShown: false }}>
       <Stack.Screen name="Splash" component={SplashScreen} />

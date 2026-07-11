@@ -9,7 +9,8 @@ import AddCardScreen from '../screens/AddCardScreen';
 import PaymentMethodsScreen from '../screens/PaymentMethodsScreen';
 import SendMoneyScreen from '../screens/SendMoneyScreen';
 import SettingsScreen from '../screens/SettingScreen';
-
+import CardsScreen from '../screens/CardsScreen';
+import RequestMoneyScreen from '../screens/RequestMoneyScreen';
 const Stack = createNativeStackNavigator();
 
 export default function RootNavigator() {
@@ -36,6 +37,12 @@ export default function RootNavigator() {
         component={SendMoneyScreen}
         options={{ animationEnabled: true }}
       />
+      <Stack.Screen
+        name="RequestMoney"
+        component={RequestMoneyScreen}
+        options={{ animationEnabled: true }}
+      />
+      <Stack.Screen name="Cards" component={CardsScreen} />
     </Stack.Navigator>
   );
 }

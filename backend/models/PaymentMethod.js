@@ -10,7 +10,7 @@ const paymentMethodSchema = new mongoose.Schema({
     type: String,
     required: true,
     unique: true,
-    select: false, // Don't return by default
+    //select: false, // Don't return by default
   },
   // Store ONLY masked/safe data
   last4Digits: String,
@@ -43,14 +43,15 @@ const paymentMethodSchema = new mongoose.Schema({
 });
 
 // Ensure only one default payment method per user
-paymentMethodSchema.pre('save', async function (next) {
+paymentMethodSchema.pre('save', async function () {
   if (this.isDefault) {
+    // Inside a pre-save hook, 'this.constructor' refers to the PaymentMethod model
     await this.constructor.updateMany(
       { userId: this.userId, _id: { $ne: this._id } },
       { isDefault: false },
     );
   }
-  next();
+  // No next() call is needed for async functions in modern Mongoose!
 });
 
 export default mongoose.model('PaymentMethod', paymentMethodSchema);

@@ -27,6 +27,7 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
       withModuleName: "finwalletapp",
       in: window,
       launchOptions: launchOptions
+      
     )
 
     return true

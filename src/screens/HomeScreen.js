@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useContext, useState, useEffect } from 'react';
 import {
   View,
   StyleSheet,
@@ -6,16 +6,33 @@ import {
   ScrollView,
   StatusBar,
 } from 'react-native';
-
+import { AuthContext } from '../context/AuthContext';
 import useAppTheme from '../theme/ThemeProvider';
 
 import AppScreen from '../components/AppScreen';
 import AppText from '../components/AppText';
 import AppCard from '../components/AppCard';
-
+import { getProfile } from '../api/user';
 export default function HomeScreen({ navigation }) {
   const colors = useAppTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
+  const { userToken } = useContext(AuthContext);
+  const [profile, setProfile] = useState(null);
+
+  useEffect(() => {
+    const fetchProfile = async () => {
+      if (!userToken) return;
+
+      try {
+        const res = await getProfile(userToken);
+        setProfile(res);
+      } catch (error) {
+        console.log(error);
+      }
+    };
+
+    fetchProfile();
+  }, [userToken]);
 
   const recentTransactions = [
     { id: '1', title: 'Netflix', amount: '-$15', icon: '🎬', date: 'Today' },
@@ -59,16 +76,30 @@ export default function HomeScreen({ navigation }) {
       <ScrollView showsVerticalScrollIndicator={false}>
         {/* Header */}
         <View style={styles.header}>
-          <View>
-            <AppText style={styles.greeting}>Hello, User! 👋</AppText>
-            <AppText style={styles.date}>Today, {formattedDate}</AppText>
+          <View style={styles.headerLeft}>
+            <View style={[styles.avatar, { backgroundColor: colors.primary }]}>
+              <AppText style={styles.avatarText}>
+                {profile?.name?.charAt(0)?.toUpperCase() || 'U'}
+              </AppText>
+            </View>
+
+            <View>
+              <AppText style={styles.greeting}>
+                Hello, {profile?.name || 'User'}!
+              </AppText>
+
+              <AppText style={styles.date}>Today, {formattedDate}</AppText>
+            </View>
           </View>
 
-          <View style={styles.notification}>
-            <AppText style={styles.notificationBadge}>1</AppText>
-          </View>
+          <TouchableOpacity style={styles.notification}>
+            <AppText style={styles.bell}>🔔</AppText>
+
+            <View style={styles.badge}>
+              <AppText style={styles.badgeText}>2</AppText>
+            </View>
+          </TouchableOpacity>
         </View>
-
         {/* Balance Card */}
         <View style={styles.balanceCard}>
           <View style={styles.balanceHeader}>
@@ -103,12 +134,18 @@ export default function HomeScreen({ navigation }) {
             <AppText style={styles.actionLabel}>Send</AppText>
           </TouchableOpacity>
 
-          <TouchableOpacity style={styles.actionButton}>
+          <TouchableOpacity
+            style={styles.actionButton}
+            onPress={() => navigation.navigate('RequestMoney')}
+          >
             <AppText style={styles.actionIcon}>📥</AppText>
             <AppText style={styles.actionLabel}>Request</AppText>
           </TouchableOpacity>
 
-          <TouchableOpacity style={styles.actionButton}>
+          <TouchableOpacity
+            style={styles.actionButton}
+            onPress={() => navigation.navigate('Cards')}
+          >
             <AppText style={styles.actionIcon}>💳</AppText>
             <AppText style={styles.actionLabel}>Cards</AppText>
           </TouchableOpacity>
@@ -226,12 +263,15 @@ const createStyles = colors =>
     },
 
     notification: {
-      width: 40,
-      height: 40,
-      borderRadius: 20,
-      backgroundColor: '#ff4757',
+      width: 45,
+      height: 45,
+      borderRadius: 22.5,
+      backgroundColor: colors.card,
       justifyContent: 'center',
       alignItems: 'center',
+      position: 'relative',
+      borderWidth: 1,
+      borderColor: colors.border,
     },
 
     notificationBadge: {
@@ -440,5 +480,46 @@ const createStyles = colors =>
 
     negative: {
       color: '#d63031',
+    },
+    headerLeft: {
+      flexDirection: 'row',
+      alignItems: 'center',
+    },
+
+    avatar: {
+      width: 48,
+      height: 48,
+      borderRadius: 24,
+      justifyContent: 'center',
+      alignItems: 'center',
+      marginRight: 12,
+    },
+
+    avatarText: {
+      color: '#fff',
+      fontSize: 20,
+      fontWeight: 'bold',
+    },
+
+    bell: {
+      fontSize: 26,
+    },
+
+    badge: {
+      position: 'absolute',
+      top: -5,
+      right: -5,
+      width: 18,
+      height: 18,
+      borderRadius: 9,
+      backgroundColor: '#ff4757',
+      justifyContent: 'center',
+      alignItems: 'center',
+    },
+
+    badgeText: {
+      color: '#fff',
+      fontSize: 10,
+      fontWeight: 'bold',
     },
   });
