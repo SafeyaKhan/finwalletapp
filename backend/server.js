@@ -65,6 +65,10 @@ mongoose
     process.exit(1);
   });
 
+app.get('/', (req, res) => {
+  res.send('FinWallet API running');
+});
+
 app.listen(5000, () =>
   console.log('Server actively running on network port 5000'),
 );
